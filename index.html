@@ -53,7 +53,7 @@ html,body{margin:0;height:100%;background:#000;color:#f4f1fa;overflow:hidden;fon
 		<label>Room code<input id="code" maxlength="12" spellcheck="false" required></label>
 		<label>Password, at least 4 characters<input id="word" minlength="4" maxlength="40" spellcheck="false" required></label>
 		<button class="small">Open the room</button>
-		<p>Playing together connects your computers directly, so the others in the room could see your internet address (IP). Only play with people you trust.</p>
+		<p>The game runs on the computer of whoever opens the room, so the host should be the person with the best PC. Only play with people you trust.</p>
 	</form>
 	<div id="host" class="box" hidden>
 		<p>Room <b id="hostcode"></b> is open. <span id="who">Nobody is here yet.</span></p>
@@ -66,7 +66,7 @@ html,body{margin:0;height:100%;background:#000;color:#f4f1fa;overflow:hidden;fon
 <div id="visit" hidden>
 	<video id="screen" playsinline></video><canvas id="clear" hidden></canvas>
 	<div id="note" role="status"></div><div id="numbers"></div>
-	<div id="keys" hidden>Move: W A S D &nbsp; Jump, choose: Space &nbsp; Hands: left and right mouse button<br>Kick: F &nbsp; Headbutt, back: C or Esc &nbsp; Lift, throw: Shift &nbsp; Finishers: R and G<br>Taunts: arrow keys &nbsp; Counter: 1 2 3 4 &nbsp; Pause: P &nbsp; This list: H</div>
+	<div id="keys" hidden>Move: W A S D &nbsp; Jump, choose: Space &nbsp; Hands: left and right mouse button<br>Kick: F &nbsp; Headbutt, back: C or Esc &nbsp; Lift, throw: Shift &nbsp; Finishers: R and G<br>Taunts: arrow keys &nbsp; Counter: 1 2 3 4 &nbsp; Pause: P &nbsp; Skip a tutorial task: Tab &nbsp; This list: H</div>
 </div>
 <script>
 // How large the picture is. A 4K screen has four times the points of an ordinary one, and a
@@ -313,7 +313,7 @@ window.Room=(()=>{
 
 	// ---- a guest -----------------------------------------------------------------------------
 	// Without a controller the keyboard is one. The numbers are the buttons of a controller.
-	const KEYS={Space:0,Enter:0,Escape:1,Backspace:1,KeyC:1,ControlLeft:1,KeyF:2,ShiftLeft:3,ShiftRight:3,KeyQ:4,KeyE:5,KeyG:-3,KeyR:-2,KeyP:9,ArrowUp:12,KeyT:12,ArrowDown:13,ArrowLeft:14,ArrowRight:15,Digit1:0,Digit2:1,Digit3:2,Digit4:3};
+	const KEYS={Space:0,Enter:0,Escape:1,Backspace:1,KeyC:1,ControlLeft:1,KeyF:2,ShiftLeft:3,ShiftRight:3,KeyQ:4,KeyE:5,KeyG:-3,KeyR:-2,KeyP:9,Tab:8,ArrowUp:12,KeyT:12,ArrowDown:13,ArrowLeft:14,ArrowRight:15,Digit1:0,Digit2:1,Digit3:2,Digit4:3};
 	const held=new Set(), mouse=new Set();
 	function ownPad(){
 		let buttons=0,left=0,right=0,axes=[0,0,0,0];
@@ -453,7 +453,7 @@ if(joining){
 <script src="index.js?v=c430d0e8fbfd"></script>
 <script>
 if(!joining){
-const FILES={"index.pck": [{"name": "index.pck.part00", "size": 36266652, "hash": "71b4c62eb1f5"}, {"name": "index.pck.part01", "size": 32356755, "hash": "31dd533a0cdb"}, {"name": "index.pck.part02", "size": 28547306, "hash": "85bb425efa5b"}, {"name": "index.pck.part03", "size": 40892300, "hash": "21daaf5f87f7"}, {"name": "index.pck.part04", "size": 41265531, "hash": "02543ec28767"}, {"name": "index.pck.part05", "size": 40390393, "hash": "ba8df8d1a753"}, {"name": "index.pck.part06", "size": 40383661, "hash": "0d4af5cd71a6"}, {"name": "index.pck.part07", "size": 40294311, "hash": "c9ada07c964c"}, {"name": "index.pck.part08", "size": 39241494, "hash": "bb01920e4b19"}, {"name": "index.pck.part09", "size": 40311442, "hash": "5c2639cde406"}, {"name": "index.pck.part10", "size": 40380272, "hash": "a8e9f514717c"}, {"name": "index.pck.part11", "size": 27189498, "hash": "b11215d9b998"}], "index.wasm": [{"name": "index.wasm.part00", "size": 9564619, "hash": "7b4c30222b2e"}]}, SHADERS='shaders.bin?v=39629eda8ec2', CONFIG={"args": [], "canvasResizePolicy": 2, "emscriptenPoolSize": 8, "ensureCrossOriginIsolationHeaders": true, "executable": "index", "experimentalVK": false, "fileSizes": {"index.pck": 491185436, "index.wasm": 32012415}, "focusCanvas": true, "gdextensionLibs": [], "godotPoolSize": 4};
+const FILES={"index.pck": [{"name": "index.pck.part00", "size": 36266819, "hash": "5778aef96eda"}, {"name": "index.pck.part01", "size": 32356851, "hash": "4958b4133330"}, {"name": "index.pck.part02", "size": 28546615, "hash": "821a6604c9cc"}, {"name": "index.pck.part03", "size": 40893203, "hash": "9dfb65700882"}, {"name": "index.pck.part04", "size": 41264965, "hash": "c699cba8c9bb"}, {"name": "index.pck.part05", "size": 40390611, "hash": "6826cc6727db"}, {"name": "index.pck.part06", "size": 40384191, "hash": "f2d58f71403e"}, {"name": "index.pck.part07", "size": 40294907, "hash": "2657751f4d05"}, {"name": "index.pck.part08", "size": 39241894, "hash": "257c0daf6dbd"}, {"name": "index.pck.part09", "size": 40311181, "hash": "1f0df22eca25"}, {"name": "index.pck.part10", "size": 40380790, "hash": "c600b13bb101"}, {"name": "index.pck.part11", "size": 27199842, "hash": "9dfb292e4df0"}], "index.wasm": [{"name": "index.wasm.part00", "size": 9564619, "hash": "7b4c30222b2e"}]}, SHADERS='shaders.bin?v=39629eda8ec2', CONFIG={"args": [], "canvasResizePolicy": 2, "emscriptenPoolSize": 8, "ensureCrossOriginIsolationHeaders": true, "executable": "index", "experimentalVK": false, "fileSizes": {"index.pck": 491196656, "index.wasm": 32012415}, "focusCanvas": true, "gdextensionLibs": [], "godotPoolSize": 4};
 // Prepares the drawing programs the game is going to need while the game is still being
 // downloaded: side by side, where the game would make them one after the other with the page
 // standing still. They are made in the game's own drawing context, and handed over when the
