@@ -36,6 +36,7 @@ html,body{margin:0;height:100%;background:#000;color:#f4f1fa;overflow:hidden;fon
 #clear[hidden]{display:none}
 #note{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:4;padding:16px 26px;font-size:20px;text-align:center;background:#140d1fe6;border-left:6px solid #e6b843}
 #numbers{position:fixed;left:10px;bottom:8px;z-index:3;font-size:13px;color:#ffffffa0;text-shadow:0 1px 2px #000;pointer-events:none}
+#pad{position:fixed;left:14px;bottom:30px;z-index:3;font-size:16px;color:#fff;background:#140d1fe6;border-left:4px solid #e6b843;padding:9px 16px;pointer-events:none}
 #keys{position:fixed;right:14px;bottom:12px;z-index:3;font-size:14px;line-height:1.7;color:#fff;background:#140d1fd0;padding:10px 16px;pointer-events:none}
 [hidden]{display:none!important}
 </style>
@@ -65,7 +66,7 @@ html,body{margin:0;height:100%;background:#000;color:#f4f1fa;overflow:hidden;fon
 </div>
 <div id="visit" hidden>
 	<video id="screen" playsinline></video><canvas id="clear" hidden></canvas>
-	<div id="note" role="status"></div><div id="numbers"></div>
+	<div id="note" role="status"></div><div id="numbers"></div><div id="pad" role="status" hidden></div>
 	<div id="keys" hidden>Move: W A S D &nbsp; Jump, choose: Space &nbsp; Hands: left and right mouse button<br>Kick: F &nbsp; Headbutt, back: C or Esc &nbsp; Lift, throw: Shift &nbsp; Finishers: R and G<br>Taunts: arrow keys &nbsp; Counter: 1 2 3 4 &nbsp; Pause: P &nbsp; Skip a tutorial task: Tab &nbsp; This list: H</div>
 </div>
 <script>
@@ -315,13 +316,26 @@ window.Room=(()=>{
 	// Without a controller the keyboard is one. The numbers are the buttons of a controller.
 	const KEYS={Space:0,Enter:0,Escape:1,Backspace:1,KeyC:1,ControlLeft:1,KeyF:2,ShiftLeft:3,ShiftRight:3,KeyQ:4,KeyE:5,KeyG:-3,KeyR:-2,KeyP:9,Tab:8,ArrowUp:12,KeyT:12,ArrowDown:13,ArrowLeft:14,ArrowRight:15,Digit1:0,Digit2:1,Digit3:2,Digit4:3};
 	const held=new Set(), mouse=new Set();
+	// Browsers put the buttons of most controllers into one order ("standard"). The others come as
+	// the maker numbers them: these are the usual orders, and the arrows are one axis with eight values.
+	const WIDE=[0,1,3,4,6,7,8,9,10,11,13,14], SONY=[1,2,0,3,4,5,6,7,8,9,10,11];
+	function plainly(p){
+		const order=/054c/i.test(p.id)?SONY:/045e|2dc8/i.test(p.id)&&p.buttons.length>11?WIDE:null, buttons=[];
+		for(let i=0;i<17;i++) buttons.push(p.buttons[order?order[i]??99:i]||{value:0,pressed:false});
+		const hat=p.axes[9], k=Math.round((hat+1)*3.5);
+		if(hat&&Math.abs(hat)<1.01) [[0,1,7],[3,4,5],[5,6,7],[1,2,3]].forEach((on,i)=>{ if(on.includes(k)) buttons[12+i]={value:1,pressed:true}; });
+		return {buttons,axes:[0,1,2,p.axes.length>5?5:3].map(i=>p.axes[i]||0)};
+	}
+	// What a friend plays with: a controller in the usual order, or else whatever there is.
+	function mine(){ const all=[...real()].filter(p=>p&&p.connected&&p.buttons.length>3), good=all.filter(p=>p.mapping==='standard'); return good.length?good:all.slice(0,1); }
+	const mineName=()=>{ const p=mine()[0]; return p?plain(p.id.split('(')[0].replace(/^[0-9a-f]{4}-[0-9a-f]{4}-/i,''),40)||'Controller':''; };
 	function ownPad(){
 		let buttons=0,left=0,right=0,axes=[0,0,0,0];
 		for(const k of held){ const b=KEYS[k]; if(b>=0) buttons|=1<<b; else if(b===-2) right=1; else if(b===-3) left=right=1; }
 		if(mouse.has(0)) buttons|=1<<4; if(mouse.has(2)) buttons|=1<<5;
 		axes[0]=(held.has('KeyD')?1:0)-(held.has('KeyA')?1:0); axes[1]=(held.has('KeyS')?1:0)-(held.has('KeyW')?1:0);
 		if(axes[0]&&axes[1]) axes=axes.map(a=>a*0.7071);
-		for(const p of real()) if(p&&p.connected&&p.mapping==='standard'){
+		for(const q of mine()){ const p=q.mapping==='standard'?q:plainly(q);
 			p.buttons.forEach((b,i)=>{ if(i===6) left=Math.max(left,b.value); else if(i===7) right=Math.max(right,b.value); else if(b.pressed&&i<17) buttons|=1<<i; });
 			for(let i=0;i<4;i++) if(Math.abs(p.axes[i]||0)>Math.abs(axes[i])) axes[i]=p.axes[i];
 		}
@@ -355,7 +369,7 @@ window.Room=(()=>{
 		return {async numbers(){ if(!pc) return null; const all=[...(await pc.getStats()).values()], v=all.find(r=>r.type==='inbound-rtp'&&r.kind==='video'); if(!v) return null; const now={t:v.timestamp,b:v.bytesReceived,d:v.framesDecoded,j:v.jitterBufferDelay,e:v.jitterBufferEmittedCount}, was=old; old=now; if(!was||now.t===was.t) return null; const s=(now.t-was.t)/1000; return {ping:Math.round(ping),pictures:Math.round((now.d-was.d)/s),mbit:((now.b-was.b)*8/1e6/s).toFixed(1),buffer:Math.round(1000*(now.j-was.j)/Math.max(1,now.e-was.e)),size:v.frameWidth+'x'+v.frameHeight,lost:v.packetsLost,codec:(all.find(r=>r.id===v.codecId)||{}).mimeType}; }};
 	}
 	const nameOf=index=>([...guests.values()].find(g=>g.seat===index)||{}).name||'';
-	return {host,visit,nameOf,plain,how,guests,pads,wrap,unwrap};
+	return {host,visit,mineName,nameOf,plain,how,guests,pads,wrap,unwrap};
 })();
 
 // The picture a guest sees is smaller than their screen. A browser enlarges it softly; this does it
@@ -434,6 +448,14 @@ if(joining){
 	name.textContent='Your name'; box.maxLength=16; box.required=true; box.value=kept('name'); name.append(box); form.insertBefore(name,form.querySelector('label'));
 	$('code').value=Meet.tidyCode(decodeURIComponent(location.hash.slice(1))).slice(0,12); form.querySelector('button').textContent='Join'; form.hidden=false; ($('code').value?box.value?$('word'):box:$('code')).focus();
 	const TEXT={looking:'Looking for the room',nobody:'Nobody answers. Check the room code and the password, and that your friend has the room open.',offline:'No way out to the internet was found. Trying again.',wait:'The room is there. It starts when your friend presses PLAY.',connecting:'Connecting',full:'The room is full.',blocked:'The two computers cannot reach each other directly. One of the networks may not allow it: try another one, such as a phone hotspot. Trying again.',lost:'The connection is gone, or your friend has closed the room. Trying to get back in.',away:'Your friend has another window in front, or is leaving. The match goes on when they are back.',click:'Click here to start',bye:'Your friend has closed the room.'};
+	// Says whether the browser hands over a controller at all: nobody can see that otherwise.
+	let pad=null, padUntil=0, typed=false;
+	const say=(text,seconds)=>{ $('pad').textContent=text; padUntil=performance.now()+seconds*1000; };
+	const NONE='No controller found yet: press any button on it. The keyboard works too, H shows the keys.';
+	setInterval(()=>{ const now=Room.mineName();
+		if(now!==pad){ if(now){ $('more').textContent='Controller found: '+now+'.'; say('Controller found: '+now+'. Press A where wrestlers are chosen.',12); } else if(pad) say('The controller is gone. Connect it and press any button on it.',30); pad=now; }
+		$('pad').hidden=shown!=='live'||typed&&!pad||performance.now()>padUntil; },300);
+	addEventListener('keydown',x=>{ if(shown==='live') typed=x.code!=='KeyH'; });
 	let shown=''; const tell=s=>{ shown=s; $('note').textContent=TEXT[s]||''; $('note').hidden=!TEXT[s]; };
 	form.addEventListener('submit',async e=>{
 		e.preventDefault(); if(shown) return;
@@ -442,7 +464,7 @@ if(joining){
 		try{ await document.documentElement.requestFullscreen(); if(navigator.keyboard&&navigator.keyboard.lock) await navigator.keyboard.lock(); }catch(x){}
 		if(navigator.wakeLock) navigator.wakeLock.request('screen').catch(()=>{});
 		let greeted=false; window.clearer=Clear($('screen'),$('clear'));
-		const visit=window.visiting=await Room.visit({name:Room.plain(box.value,16),code:$('code').value,password:$('word').value,video:$('screen'),status:s=>{ tell(s); if(s==='live'&&!greeted){ greeted=true; $('keys').hidden=false; setTimeout(()=>{ $('keys').hidden=true; },14000); } }});
+		const visit=window.visiting=await Room.visit({name:Room.plain(box.value,16),code:$('code').value,password:$('word').value,video:$('screen'),status:s=>{ tell(s); if(s==='live'&&!greeted){ greeted=true; say(pad?'Controller found: '+pad+'. Press A where wrestlers are chosen.':NONE,pad?12:60); $('keys').hidden=false; setTimeout(()=>{ $('keys').hidden=true; },14000); } }});
 		$('note').addEventListener('click',()=>$('screen').play().then(()=>tell('live')).catch(()=>{}));
 		addEventListener('keydown',x=>{ if(x.code==='KeyH') $('keys').hidden=!$('keys').hidden; });
 		setInterval(async()=>{ const n=await visit.numbers(); window.lastNumbers=n; $('numbers').textContent=n?n.ping+' ms there and back   '+n.pictures+' pictures a second   '+n.mbit+' Mbit/s':''; },1000);
