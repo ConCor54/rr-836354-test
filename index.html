@@ -15,8 +15,27 @@ html,body{margin:0;height:100%;background:#000;color:#f4f1fa;overflow:hidden;fon
 #fill{height:100%;width:0;background:linear-gradient(90deg,#6a1fc2,#e6b843)}
 #what{min-height:1.5em;font-size:17px}
 #more{max-width:min(560px,86vw);font-size:14px;line-height:1.5;color:#a99fbb;margin:0}
+#slow{max-width:min(560px,86vw);font-size:14px;line-height:1.5;color:#e6b843;margin:0}
 #play{font:italic 800 26px "Segoe UI",system-ui,sans-serif;letter-spacing:.06em;color:#fff;background:#6a1fc2;border:0;border-left:7px solid #e6b843;padding:14px 54px;cursor:pointer;transform:skewX(-8deg)}
 #play:hover,#play:focus-visible{background:#7f31dc;outline:3px solid #e6b843;outline-offset:3px}
+.small{font:700 16px "Segoe UI",system-ui,sans-serif;color:#f4f1fa;background:#241a33;border:1px solid #6a1fc2;padding:10px 20px;cursor:pointer;text-decoration:none}
+.small:hover,.small:focus-visible{background:#36274d;outline:2px solid #e6b843;outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
+.box{display:flex;flex-direction:column;gap:12px;width:min(420px,86vw);text-align:left;font-size:15px;background:#140d1fcc;border:1px solid #3a2a55;padding:18px 20px}
+.box label{display:flex;flex-direction:column;gap:5px;color:#c9c0d8}
+.box input{font:600 18px "Segoe UI",system-ui,sans-serif;color:#fff;background:#0b0710;border:1px solid #4a386b;padding:9px 11px}
+.box input:focus{outline:2px solid #e6b843}
+.box p{margin:0;line-height:1.5;color:#c9c0d8}
+.box b{color:#fff;letter-spacing:.06em}
+#cover:has(.box:not([hidden])){gap:10px;overflow:auto;justify-content:safe center}
+#cover:has(.box:not([hidden])) img{width:min(150px,17vh)}
+#cover:has(.box:not([hidden])) #more{display:none}
+.toast{position:fixed;left:18px;top:16px;z-index:5;padding:10px 18px;font-size:17px;color:#fff;background:#140d1fe6;border-left:5px solid #e6b843;opacity:0;transition:opacity .3s;pointer-events:none}
+.toast.on{opacity:1}
+#screen{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+#note{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:4;padding:16px 26px;font-size:20px;text-align:center;background:#140d1fe6;border-left:6px solid #e6b843}
+#numbers{position:fixed;left:10px;bottom:8px;z-index:3;font-size:13px;color:#ffffffa0;text-shadow:0 1px 2px #000;pointer-events:none}
+#keys{position:fixed;right:14px;bottom:12px;z-index:3;font-size:14px;line-height:1.7;color:#fff;background:#140d1fd0;padding:10px 16px;pointer-events:none}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -27,11 +46,339 @@ html,body{margin:0;height:100%;background:#000;color:#f4f1fa;overflow:hidden;fon
 	<div id="bar" role="progressbar" aria-label="Loading"><div id="fill"></div></div>
 	<div id="what" aria-live="polite">Loading</div>
 	<button id="play" hidden>PLAY</button>
+	<div id="friends" class="row"><button id="open" class="small">Play online: open a room</button><a id="join" class="small" href="?join">Join a friend's room</a></div>
+	<form id="room" class="box" hidden autocomplete="off">
+		<p>Up to three friends can join from their own computers. They see your game and play along with their own controller or keyboard. They do not need to download it.</p>
+		<label>Room code<input id="code" maxlength="12" spellcheck="false" required></label>
+		<label>Password, at least 4 characters<input id="word" minlength="4" maxlength="40" spellcheck="false" required></label>
+		<button class="small">Open the room</button>
+		<p>Playing together connects your computers directly, so the others in the room could see your internet address (IP). Only play with people you trust.</p>
+	</form>
+	<div id="host" class="box" hidden>
+		<p>Room <b id="hostcode"></b> is open. <span id="who">Nobody is here yet.</span></p>
+		<button id="copy" class="small" type="button">Copy the invitation</button>
+		<p>Press PLAY when it is ready. On the page where wrestlers are chosen your friends press A to join. Keep this window in front: the whole match runs here.</p>
+	</div>
 	<p id="more">Best on a computer, in Chrome or Edge. The first visit downloads the whole game; after that this browser remembers it. For a controller: connect it and press any button on it.</p>
+	<p id="slow" hidden></p>
 </div>
+<div id="visit" hidden>
+	<video id="screen" playsinline></video>
+	<div id="note" role="status"></div><div id="numbers"></div>
+	<div id="keys" hidden>Move: W A S D &nbsp; Jump, choose: Space &nbsp; Hands: left and right mouse button<br>Kick: F &nbsp; Headbutt, back: C or Esc &nbsp; Lift, throw: Shift &nbsp; Finishers: R and G<br>Taunts: arrow keys &nbsp; Counter: 1 2 3 4 &nbsp; Pause: P &nbsp; This list: H</div>
+</div>
+<script>
+// How large the picture is. A 4K screen has four times the points of an ordinary one, and a
+// browser on a laptop with two graphics chips usually gets the slow one. So the picture never
+// has more lines than this, and the browser enlarges it to the whole screen.
+const card=(()=>{
+	try{
+		const g=document.createElement('canvas').getContext('webgl2',{powerPreference:'high-performance'}), i=g.getExtension('WEBGL_debug_renderer_info');
+		const name=String(g.getParameter(i?i.UNMASKED_RENDERER_WEBGL:g.RENDERER)), end=g.getExtension('WEBGL_lose_context');
+		if(end) end.loseContext();
+		return name;
+	}catch(e){ return ''; }
+})();
+const slowCard=new URLSearchParams(location.search).has('slow')||/intel|swiftshader|basic render|llvmpipe|radeon\(tm\) graphics|vega \d+ graphics|mali|adreno/i.test(card)&&!/\barc\b/i.test(card);
+window.slowCard=slowCard;
+const LINES=Number(new URLSearchParams(location.search).get('lines'))||(slowCard?720:1440);
+(()=>{
+	let holder=window, found; while(holder&&!(found=Object.getOwnPropertyDescriptor(holder,'devicePixelRatio'))) holder=Object.getPrototypeOf(holder);
+	const real=()=>(found&&found.get?found.get.call(window):1)||1;
+	Object.defineProperty(window,'devicePixelRatio',{configurable:true,get:()=>Math.min(real(),LINES/Math.max(1,window.innerHeight))});
+	console.log('Graphics: '+card+(slowCard?' (slow)':'')+', at most '+LINES+' lines');
+})();
+
+// Two browsers find each other. They meet on free public message boards (Nostr relays), which
+// only pass on what is sent to them. Everything on them is encrypted with a key made from the
+// room code and the password, so nobody else can read it, also not the boards themselves; and
+// where in the board to look is made from the same two, so a wrong password finds nobody.
+// After that the browsers talk to each other directly (WebRTC) and the boards are not needed.
+const Meet=(()=>{
+	const BOARDS=['wss://relay.damus.io','wss://nos.lol','wss://relay.primal.net','wss://nostr.mom','wss://relay.nostr.net','wss://offchain.pub'];
+	// Messages of this kind are passed on and not kept.
+	const KIND=20836, enc=new TextEncoder(), dec=new TextDecoder();
+	const hex=b=>[...b].map(x=>x.toString(16).padStart(2,'0')).join(''), raw=h=>Uint8Array.from(h.match(/../g),x=>parseInt(x,16));
+	const b64=b=>{ let s=''; for(const x of b) s+=String.fromCharCode(x); return btoa(s); }, unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+	const sha=async(...parts)=>{ const n=parts.reduce((a,p)=>a+p.length,0), all=new Uint8Array(n); let at=0; for(const p of parts){ all.set(p,at); at+=p.length; } return new Uint8Array(await crypto.subtle.digest('SHA-256',all)); };
+
+	// Signing (BIP 340), because the boards only take signed messages. A new key for every visit.
+	const P=2n**256n-2n**32n-977n, N=0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141n;
+	const G=[0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798n,0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8n,1n];
+	const mod=(a,m=P)=>{ a%=m; return a<0n?a+m:a; }, big=b=>BigInt('0x'+hex(b)), bytes=n=>raw(n.toString(16).padStart(64,'0'));
+	const inverse=a=>{ let [r,s,x,y]=[mod(a),P,1n,0n]; while(r>1n){ const q=s/r; [s,r]=[r,s-q*r]; [y,x]=[x,y-q*x]; } return mod(x); };
+	const twice=([x,y,z])=>{ if(!z) return [0n,1n,0n]; const a=mod(x*x), b=mod(y*y), c=mod(b*b), d=mod(2n*((x+b)*(x+b)-a-c)), e=3n*a, X=mod(e*e-2n*d); return [X,mod(e*(d-X)-8n*c),mod(2n*y*z)]; };
+	const plus=(p,q)=>{
+		if(!p[2]) return q; if(!q[2]) return p;
+		const a=mod(p[2]*p[2]), b=mod(q[2]*q[2]), u=mod(p[0]*b), v=mod(q[0]*a), s=mod(p[1]*q[2]*b), t=mod(q[1]*p[2]*a);
+		if(u===v) return s===t?twice(p):[0n,1n,0n];
+		const h=mod(v-u), i=mod(4n*h*h), j=mod(h*i), r=mod(2n*(t-s)), w=mod(u*i), X=mod(r*r-j-2n*w);
+		return [X,mod(r*(w-X)-2n*s*j),mod(((p[2]+q[2])*(p[2]+q[2])-a-b)*h)];
+	};
+	const times=k=>{ let r=[0n,1n,0n], p=G; while(k>0n){ if(k&1n) r=plus(r,p); p=twice(p); k>>=1n; } const i=inverse(r[2]), i2=mod(i*i); return [mod(r[0]*i2),mod(r[1]*i2*i)]; };
+	const tagged=async(tag,...parts)=>{ const t=await sha(enc.encode(tag)); return sha(t,t,...parts); };
+	async function sign(secret,message,chance=crypto.getRandomValues(new Uint8Array(32))){
+		const d0=big(secret), point=times(d0), me=bytes(point[0]), d=point[1]&1n?N-d0:d0;
+		const mask=await tagged('BIP0340/aux',chance), k0=mod(big(await tagged('BIP0340/nonce',bytes(d^big(mask)),me,message)),N), R=times(k0), k=R[1]&1n?N-k0:k0;
+		const e=mod(big(await tagged('BIP0340/challenge',bytes(R[0]),me,message)),N);
+		return {who:hex(me),sig:hex(bytes(R[0]))+hex(bytes(mod(k+e*d,N)))};
+	}
+
+	const tidyCode=code=>String(code).toUpperCase().replace(/[^A-Z0-9]/g,'');
+	// Letters and numbers that nobody mistakes for one another.
+	function newCode(){ const from='ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let c=''; while(c.length<6){ const x=crypto.getRandomValues(new Uint8Array(1))[0]; if(x<from.length*8) c+=from[x%from.length]; } return c; }
+
+	// join({code,password,me,heard,boards}): heard(message) for everything others in the room send.
+	async function join({code,password,me,heard,status=()=>{},boards=BOARDS}){
+		const stuff=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);
+		const bits=new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:enc.encode('rumble-ropes-room-1:'+tidyCode(code)),iterations:250000},stuff,512));
+		const place=hex(bits.slice(0,32)), key=await crypto.subtle.importKey('raw',bits.slice(32),'AES-GCM',false,['encrypt','decrypt']);
+		let secret; do secret=crypto.getRandomValues(new Uint8Array(32)); while(big(secret)===0n||big(secret)>=N);
+		const seen=new Set(), open=new Map(); let over=false;
+		const ask=JSON.stringify(['REQ','room',{kinds:[KIND],'#t':[place],since:Math.floor(Date.now()/1000)-300}]);
+		async function got(text){
+			let m; try{ m=JSON.parse(text); }catch(e){ return; }
+			if(!Array.isArray(m)||m[0]!=='EVENT'||!m[2]||typeof m[2].content!=='string'||seen.has(m[2].id)) return;
+			seen.add(m[2].id); if(seen.size>4000) seen.clear();
+			try{
+				const all=unb64(m[2].content), plain=JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:all.slice(0,12)},key,all.slice(12))));
+				// Somebody who recorded an old message gets nowhere with it. Clocks may differ by some minutes.
+				if(over||plain.from===me||plain.to&&plain.to!==me||Math.abs(Date.now()-plain.at)>300000) return;
+				heard(plain);
+			}catch(e){}
+		}
+		function connect(url,wait=1500){
+			if(over) return;
+			let ws; try{ ws=new WebSocket(url); }catch(e){ return; }
+			ws.onopen=()=>{ wait=1500; ws.send(ask); open.set(url,ws); status(open.size); };
+			ws.onmessage=e=>got(e.data);
+			ws.onclose=()=>{ if(open.get(url)===ws) open.delete(url); if(!over){ status(open.size); setTimeout(()=>connect(url,Math.min(wait*2,60000)),wait); } };
+			ws.onerror=()=>{ try{ ws.close(); }catch(e){} };
+		}
+		for(const url of boards) connect(url);
+		return {
+			async send(message){
+				const iv=crypto.getRandomValues(new Uint8Array(12)), body=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(JSON.stringify({...message,from:me,at:Date.now()}))));
+				const both=new Uint8Array(12+body.length); both.set(iv); both.set(body,12);
+				const event={created_at:Math.floor(Date.now()/1000),kind:KIND,tags:[['t',place]],content:b64(both)};
+				const pub=hex(bytes(times(big(secret))[0])), id=await sha(enc.encode(JSON.stringify([0,pub,event.created_at,event.kind,event.tags,event.content])));
+				const {sig}=await sign(secret,id), text=JSON.stringify(['EVENT',{id:hex(id),pubkey:pub,...event,sig}]);
+				for(const ws of open.values()) if(ws.readyState===1) ws.send(text);
+			},
+			boards:()=>open.size,
+			leave(){ over=true; for(const ws of open.values()) ws.close(); open.clear(); }
+		};
+	}
+	return {join,newCode,tidyCode,sign,raw,hex};
+})();
+
+// Playing together over the internet, up to four people. One browser, the host's, runs the whole
+// match; the others see and hear what it draws and plays, and their controllers count there as if
+// they were plugged in. So there is one fight and nobody can be out of step, and a guest needs
+// neither the download nor a fast computer. The engine knows nothing of all this: it is given a
+// few controllers more. The game tells them by their numbers, from 8 on (Pads.is_guest()).
+window.Room=(()=>{
+	const MOST=3, FIRST=8, asked=new URLSearchParams(location.search);
+	const HELP=[{urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302']},{urls:'stun:stun.cloudflare.com:3478'}];
+	const boards=asked.get('board')?[asked.get('board')]:undefined;
+	const me=Meet.hex(crypto.getRandomValues(new Uint8Array(12)));
+	const wait=ms=>new Promise(r=>setTimeout(r,ms)), plain=(t,n)=>String(t||'').replace(/[^\p{L}\p{N} ._'-]/gu,'').trim().slice(0,n);
+	// Everything there is to say about a way through, in one message instead of twenty.
+	const gathered=(pc,most=2500)=>new Promise(done=>{ if(pc.iceGatheringState==='complete') return done(); const t=setTimeout(done,most); pc.addEventListener('icegatheringstatechange',()=>{ if(pc.iceGatheringState==='complete'){ clearTimeout(t); done(); } }); });
+
+	// ---- controllers -------------------------------------------------------------------------
+	// How a controller travels: a number that counts up, sixteen buttons, two triggers, two sticks.
+	function wrap(n,pad){ const v=new DataView(new ArrayBuffer(14)); v.setUint32(0,n); v.setUint32(4,pad.buttons); v.setUint8(8,pad.left*255); v.setUint8(9,pad.right*255); pad.axes.forEach((a,i)=>v.setInt8(10+i,Math.round(Math.max(-1,Math.min(1,a))*127))); return v.buffer; }
+	function unwrap(b){ const v=new DataView(b); if(b.byteLength!==14) return null; return {n:v.getUint32(0),buttons:v.getUint32(4)&0x1ffff,left:v.getUint8(8)/255,right:v.getUint8(9)/255,axes:[0,1,2,3].map(i=>v.getInt8(10+i)/127)}; }
+	const REST={buttons:0,left:0,right:0,axes:[0,0,0,0]};
+
+	const guests=new Map(), taken=[];
+	const real=navigator.getGamepads?navigator.getGamepads.bind(navigator):()=>[];
+	function asPad(g){
+		// Somebody can press and let go between two pictures: then it counts for one of them.
+		const down=g.pad.buttons|g.tapped, stale=performance.now()-g.heard>700, now=stale?REST:g.pad; g.tapped=0;
+		const buttons=[]; for(let i=0;i<17;i++){ const value=i===6?now.left:i===7?now.right:stale?0:down>>i&1; buttons.push({value,pressed:value>0.1,touched:value>0.1}); }
+		return {id:g.id,index:g.index,connected:true,mapping:'standard',timestamp:performance.now(),buttons,axes:now.axes};
+	}
+	function pads(){
+		const all=[...real()]; for(const g of guests.values()) if(g.index>=0){ while(all.length<g.index) all.push(null); all[g.index]=asPad(g); } return all;
+	}
+	function plug(g,on){ const e=new Event(on?'gamepadconnected':'gamepaddisconnected'); Object.defineProperty(e,'gamepad',{value:asPad(g)}); window.dispatchEvent(e); }
+
+	// ---- the host ----------------------------------------------------------------------------
+	let board=null, picture=null, sound=null, playing=false, news=()=>{}, how={points:(+asked.get('send')||810)**2*16/9,rate:(+asked.get('rate')||8)*1e6,codec:asked.get('codec')||'vp8'};
+	function say(g,what){ if(g.talk&&g.talk.readyState==='open') g.talk.send(JSON.stringify(what)); }
+	// Whatever the engine sends to the loudspeakers goes to the guests as well.
+	function listen(){
+		const connect=AudioNode.prototype.connect;
+		AudioNode.prototype.connect=function(to,...rest){
+			const result=connect.call(this,to,...rest);
+			if(to instanceof AudioDestinationNode&&this.context instanceof AudioContext){
+				const c=this.context; if(!c.rrShare){ c.rrShare=c.createMediaStreamDestination(); sound=c.rrShare.stream; } connect.call(this,c.rrShare);
+			}
+			return result;
+		};
+	}
+	function lineUp(){ return [...guests.values()].filter(g=>g.index>=0).map(g=>g.name); }
+	async function welcome(m){
+		let g=guests.get(m.from);
+		// Back after the browser was closed: the same name takes the place that is still kept.
+		if(!g) for(const o of guests.values()) if(!o.pc&&o.index>=0&&o.name===(plain(m.name,16)||'Guest')){ guests.delete(o.key); o.key=m.from; o.last=0; guests.set(m.from,g=o); break; }
+		if(!g){
+			if(guests.size>=MOST){ board.send({to:m.from,do:'full'}); return; }
+			const name=plain(m.name,16)||'Guest'; let index=FIRST; while([...guests.values()].some(o=>o.seat===index)) index++;
+			g={key:m.from,name,id:'Online: '+name,seat:index,index:-1,pad:REST,tapped:0,heard:0,last:0}; guests.set(m.from,g);
+		}
+		if(!playing){ board.send({to:m.from,do:'wait'}); news(); return; }
+		// The same visit asks again only when it has heard nothing; a new one starts afresh.
+		if(g.pc&&g.visit===m.visit&&(g.pc.connectionState==='connected'||performance.now()-g.began<12000)) return;
+		if(g.pc) g.pc.close();
+		g.visit=m.visit; g.began=performance.now();
+		const pc=g.pc=new RTCPeerConnection({iceServers:HELP,bundlePolicy:'max-bundle'});
+		if(!picture){ picture=document.getElementById('canvas').captureStream(60); picture.getVideoTracks()[0].contentHint='motion'; }
+		const way=pc.addTransceiver(picture.getVideoTracks()[0],{direction:'sendonly',streams:[picture]});
+		// Measured on 2026-12-31 with the real game: VP8 gets 60 pictures a second at this size and costs
+		// 4 ms each. AV1 is sharper but only gets 25 to 45, H264 shrinks to half the size.
+		try{ const can=RTCRtpSender.getCapabilities('video').codecs, h=can.filter(c=>c.mimeType.toLowerCase()==='video/'+how.codec); if(h.length&&way.setCodecPreferences) way.setCodecPreferences([...h,...can.filter(c=>!h.includes(c))]); }catch(e){}
+		if(sound) pc.addTransceiver(sound.getAudioTracks()[0],{direction:'sendonly',streams:[picture]});
+		const keys=pc.createDataChannel('pad',{ordered:false,maxRetransmits:0}); keys.binaryType='arraybuffer'; g.talk=pc.createDataChannel('talk');
+		keys.onmessage=e=>{ const p=e.data instanceof ArrayBuffer&&unwrap(e.data); if(!p||p.n<=g.last&&g.last-p.n<1e6) return; g.last=p.n; g.tapped|=p.buttons&~g.pad.buttons; g.pad=p; g.heard=performance.now(); };
+		g.talk.onopen=()=>{ say(g,{do:'hello',name:g.name}); if(g.index<0){ g.index=g.seat; plug(g,true); toast(g.name+' is here'); } news(); };
+		g.talk.onmessage=e=>{ let t; try{ t=JSON.parse(e.data); }catch(x){ return; } if(t.do==='ping') say(g,{do:'pong',at:t.at}); else if(t.do==='bye') drop(g); };
+		pc.onconnectionstatechange=()=>{ if(g.pc!==pc) return; if(pc.connectionState==='failed'||pc.connectionState==='closed') lost(g,pc); else if(pc.connectionState==='disconnected') setTimeout(()=>{ if(g.pc===pc&&pc.connectionState!=='connected') lost(g,pc); },6000); };
+		await pc.setLocalDescription(await pc.createOffer()); await gathered(pc);
+		if(g.pc===pc) board.send({to:g.key,do:'offer',visit:m.visit,sdp:pc.localDescription.sdp});
+	}
+	async function answered(m){ const g=guests.get(m.from); if(!g||!g.pc||g.visit!==m.visit||g.pc.signalingState!=='have-local-offer') return; await g.pc.setRemoteDescription({type:'answer',sdp:String(m.sdp)}); }
+	// Their place is kept for a minute: whoever comes back goes on as the same player.
+	function lost(g,pc){ pc.close(); if(g.pc!==pc) return; g.pc=null; g.pad=REST; toast(g.name+' has lost the connection'); news(); setTimeout(()=>{ if(!g.pc) drop(g); },60000); }
+	function drop(g){ if(!guests.has(g.key)) return; if(g.pc){ const pc=g.pc; g.pc=null; pc.close(); } if(g.index>=0){ plug(g,false); toast(g.name+' has left'); } guests.delete(g.key); news(); }
+	// Never larger than the guests need, and rather small than jerky.
+	async function trim(){
+		const live=[...guests.values()].filter(g=>g.pc&&g.pc.connectionState==='connected'), c=document.getElementById('canvas'), all=c.width*c.height||1;
+		for(const g of live) for(const s of g.pc.getSenders()) if(s.track&&s.track.kind==='video'){
+			const p=s.getParameters(); if(!p.encodings||!p.encodings.length) continue;
+			const small=Math.max(1,Math.sqrt(all/how.points)), rate=live.length>2?how.rate*0.7:how.rate, e=p.encodings[0];
+			if(e.scaleResolutionDownBy===small&&e.maxBitrate===rate) continue;
+			e.scaleResolutionDownBy=small; e.maxBitrate=rate; e.maxFramerate=60; e.priority=e.networkPriority='high'; p.degradationPreference='maintain-framerate';
+			await s.setParameters(p).catch(()=>{});
+		}
+	}
+	async function host({code,password,changed}){
+		news=changed||news; navigator.getGamepads=pads; listen();
+		board=await Meet.join({code,password,me,boards,status:()=>news(),heard:m=>{ if(m.do==='knock') welcome(m).catch(console.error); else if(m.do==='answer') answered(m).catch(console.error); }});
+		setInterval(trim,1500);
+		document.addEventListener('visibilitychange',()=>{ for(const g of guests.values()) say(g,{do:document.hidden?'away':'back'}); });
+		addEventListener('pagehide',()=>{ for(const g of guests.values()) say(g,{do:'bye'}); });
+		return {code,boards:()=>board.boards(),names:()=>[...guests.values()].map(g=>g.name),started(){ playing=true; },lineUp};
+	}
+	let paper=null, fade=0;
+	function toast(text){
+		if(!paper){ paper=document.createElement('div'); paper.className='toast'; paper.setAttribute('role','status'); document.body.append(paper); }
+		paper.textContent=text; paper.classList.add('on'); clearTimeout(fade); fade=setTimeout(()=>paper.classList.remove('on'),5000);
+	}
+
+	// ---- a guest -----------------------------------------------------------------------------
+	// Without a controller the keyboard is one. The numbers are the buttons of a controller.
+	const KEYS={Space:0,Enter:0,Escape:1,Backspace:1,KeyC:1,ControlLeft:1,KeyF:2,ShiftLeft:3,ShiftRight:3,KeyQ:4,KeyE:5,KeyG:-3,KeyR:-2,KeyP:9,ArrowUp:12,KeyT:12,ArrowDown:13,ArrowLeft:14,ArrowRight:15,Digit1:0,Digit2:1,Digit3:2,Digit4:3};
+	const held=new Set(), mouse=new Set();
+	function ownPad(){
+		let buttons=0,left=0,right=0,axes=[0,0,0,0];
+		for(const k of held){ const b=KEYS[k]; if(b>=0) buttons|=1<<b; else if(b===-2) right=1; else if(b===-3) left=right=1; }
+		if(mouse.has(0)) buttons|=1<<4; if(mouse.has(2)) buttons|=1<<5;
+		axes[0]=(held.has('KeyD')?1:0)-(held.has('KeyA')?1:0); axes[1]=(held.has('KeyS')?1:0)-(held.has('KeyW')?1:0);
+		if(axes[0]&&axes[1]) axes=axes.map(a=>a*0.7071);
+		for(const p of real()) if(p&&p.connected&&p.mapping==='standard'){
+			p.buttons.forEach((b,i)=>{ if(i===6) left=Math.max(left,b.value); else if(i===7) right=Math.max(right,b.value); else if(b.pressed&&i<17) buttons|=1<<i; });
+			for(let i=0;i<4;i++) if(Math.abs(p.axes[i]||0)>Math.abs(axes[i])) axes[i]=p.axes[i];
+		}
+		return {buttons,left,right,axes};
+	}
+	async function visit({name,code,password,video,status}){
+		const mine=Meet.hex(crypto.getRandomValues(new Uint8Array(6))); let pc=null, talk=null, keys=null, n=Date.now()%1e9, live=false, over=false, ping=0, before='', sentAt=0, tries=0, waiting=false, turn=mine+'-0', since=performance.now();
+		const tell=o=>{ if(talk&&talk.readyState==='open') talk.send(JSON.stringify(o)); };
+		const push=force=>{ if(!keys||keys.readyState!=='open') return; const p=document.hidden?REST:ownPad(), now=performance.now(), text=JSON.stringify(p); if(!force&&text===before&&now-sentAt<15) return; before=text; sentAt=now; keys.send(wrap(++n,p)); };
+		const onKey=e=>{ if(!live||!(e.code in KEYS||/^Key[WASD]$/.test(e.code))) return; e.preventDefault(); if(e.repeat) return; e.type==='keydown'?held.add(e.code):held.delete(e.code); push(true); };
+		const onMouse=e=>{ if(!live||e.target.closest&&e.target.closest('button,input,a')) return; e.preventDefault(); e.type==='mousedown'?mouse.add(e.button):mouse.delete(e.button); push(true); };
+		addEventListener('keydown',onKey); addEventListener('keyup',onKey); addEventListener('mousedown',onMouse); addEventListener('mouseup',onMouse); addEventListener('contextmenu',e=>{ if(live) e.preventDefault(); });
+		addEventListener('blur',()=>{ held.clear(); mouse.clear(); push(true); }); addEventListener('pagehide',()=>tell({do:'bye'}));
+		setInterval(()=>push(false),8); setInterval(()=>tell({do:'ping',at:performance.now()}),1000);
+		function gone(why){ if(pc){ pc.onconnectionstatechange=null; pc.close(); pc=null; } live=false; held.clear(); since=performance.now(); tries++; turn=mine+'-'+tries; status(why); }
+		async function offered(m){
+			if(pc&&(pc.connectionState==='connected'||m.visit!==turn)||m.visit!==turn) return;
+			if(pc) return; since=performance.now(); status('connecting');
+			const mineNow=pc=new RTCPeerConnection({iceServers:HELP,bundlePolicy:'max-bundle'}), stream=new MediaStream();
+			pc.ontrack=e=>{ stream.addTrack(e.track); try{ e.receiver.jitterBufferTarget=0; }catch(x){} try{ e.receiver.playoutDelayHint=0; }catch(x){} if(video.srcObject!==stream) video.srcObject=stream; video.play().catch(()=>status('click')); };
+			pc.ondatachannel=e=>{ const c=e.channel; if(c.label==='pad'){ keys=c; } else { talk=c; c.onmessage=x=>{ let t; try{ t=JSON.parse(x.data); }catch(y){ return; }
+				if(t.do==='hello'){ live=true; status('live'); } else if(t.do==='pong') ping=performance.now()-t.at; else if(t.do==='away') status('away'); else if(t.do==='back') status('live'); else if(t.do==='bye'){ over=true; gone('bye'); } }; } };
+			pc.onconnectionstatechange=()=>{ if(pc!==mineNow) return; if(pc.connectionState==='failed') gone(live?'lost':'blocked'); else if(pc.connectionState==='disconnected') setTimeout(()=>{ if(pc===mineNow&&pc.connectionState!=='connected') gone('lost'); },5000); };
+			await pc.setRemoteDescription({type:'offer',sdp:String(m.sdp)}); await pc.setLocalDescription(await pc.createAnswer()); await gathered(pc);
+			if(pc===mineNow) board.send({do:'answer',visit:turn,sdp:pc.localDescription.sdp});
+		}
+		board=await Meet.join({code,password,me,boards,heard:m=>{ if(over||live&&pc) return; if(m.do==='offer') offered(m).catch(e=>{ console.error(e); gone('blocked'); }); else if(m.do==='wait'){ waiting=true; since=performance.now(); status('wait'); } else if(m.do==='full') status('full'); }});
+		status('looking');
+		(async()=>{ while(!over){ if(!live){ if(pc&&performance.now()-since>25000) gone('blocked'); if(!pc) board.send({do:'knock',name,visit:turn}); if(!pc&&!waiting&&performance.now()-since>15000) status(board.boards()?'nobody':'offline'); waiting=false; } await wait(3000); } })();
+		let old=null;
+		return {async numbers(){ if(!pc) return null; const all=[...(await pc.getStats()).values()], v=all.find(r=>r.type==='inbound-rtp'&&r.kind==='video'); if(!v) return null; const now={t:v.timestamp,b:v.bytesReceived,d:v.framesDecoded,j:v.jitterBufferDelay,e:v.jitterBufferEmittedCount}, was=old; old=now; if(!was||now.t===was.t) return null; const s=(now.t-was.t)/1000; return {ping:Math.round(ping),pictures:Math.round((now.d-was.d)/s),mbit:((now.b-was.b)*8/1e6/s).toFixed(1),buffer:Math.round(1000*(now.j-was.j)/Math.max(1,now.e-was.e)),size:v.frameWidth+'x'+v.frameHeight,lost:v.packetsLost,codec:(all.find(r=>r.id===v.codecId)||{}).mimeType}; }};
+	}
+	const nameOf=index=>([...guests.values()].find(g=>g.seat===index)||{}).name||'';
+	return {host,visit,nameOf,plain,how,guests,pads,wrap,unwrap};
+})();
+
+const $=id=>document.getElementById(id), rest=ms=>new Promise(r=>setTimeout(r,ms));
+// The page around a room: opening one, inviting, and coming to somebody else's.
+const joining=new URLSearchParams(location.search).has('join');
+let hosting=null;
+const kept=(k,v)=>{ try{ if(v===undefined) return localStorage.getItem('rr-'+k)||''; localStorage.setItem('rr-'+k,v); }catch(e){ return ''; } };
+const possible=()=>window.RTCPeerConnection&&window.crypto&&crypto.subtle;
+
+$('open').addEventListener('click',()=>{ $('friends').hidden=true; $('room').hidden=false; $('code').value=Meet.newCode(); $('word').focus(); });
+$('room').addEventListener('submit',async e=>{
+	e.preventDefault(); if(hosting||joining) return;
+	if(!possible()){ $('room').querySelector('p').textContent='This browser cannot open a room. Please try a current Chrome, Edge or Firefox.'; return; }
+	const code=Meet.tidyCode($('code').value)||Meet.newCode(), password=$('word').value;
+	$('room').querySelector('button').disabled=true;
+	hosting=await Room.host({code,password,changed:()=>{
+		if(!hosting) return; const names=hosting.names();
+		$('who')&&($('who').textContent=names.length?'Here: '+names.join(', ')+'.':hosting.boards()?'Nobody is here yet.':'Still looking for a way out to the internet.');
+	}});
+	$('hostcode').textContent=code; $('room').hidden=true; $('host').hidden=false; if(!$('play').hidden) $('play').focus();
+	$('copy').addEventListener('click',async()=>{
+		// The password is left out on purpose: whoever finds the message still cannot come in.
+		const link=location.origin+location.pathname+'?join#'+code;
+		try{ await navigator.clipboard.writeText('Play Rumble Ropes with me: '+link+'  Room code: '+code+'  (I will tell you the password.)'); $('copy').textContent='Copied. Tell them the password as well'; }catch(x){ $('copy').textContent=link; }
+	});
+});
+
+if(joining){
+	document.title='Rumble Ropes: join a room';
+	for(const id of ['bar','what','friends','slow']) $(id).hidden=true;
+	$('more').textContent='Best in Chrome or Edge, with a cable or good Wi-Fi. For a controller: connect it and press any button on it.';
+	const form=$('room'), words=form.querySelectorAll('p'), name=document.createElement('label'), box=document.createElement('input');
+	words[0].textContent='Ask your friend for the room code and the password. They run the match; you see it here and play along.';
+	name.textContent='Your name'; box.maxLength=16; box.required=true; box.value=kept('name'); name.append(box); form.insertBefore(name,form.querySelector('label'));
+	$('code').value=Meet.tidyCode(decodeURIComponent(location.hash.slice(1))).slice(0,12); form.querySelector('button').textContent='Join'; form.hidden=false; ($('code').value?box.value?$('word'):box:$('code')).focus();
+	const TEXT={looking:'Looking for the room',nobody:'Nobody answers. Check the room code and the password, and that your friend has the room open.',offline:'No way out to the internet was found. Trying again.',wait:'The room is there. It starts when your friend presses PLAY.',connecting:'Connecting',full:'The room is full.',blocked:'The two computers cannot reach each other directly. One of the networks may not allow it: try another one, such as a phone hotspot. Trying again.',lost:'The connection is gone, or your friend has closed the room. Trying to get back in.',away:'Your friend has another window in front, or is leaving. The match goes on when they are back.',click:'Click here to start',bye:'Your friend has closed the room.'};
+	let shown=''; const tell=s=>{ shown=s; $('note').textContent=TEXT[s]||''; $('note').hidden=!TEXT[s]; };
+	form.addEventListener('submit',async e=>{
+		e.preventDefault(); if(shown) return;
+		if(!possible()){ words[0].textContent='This browser cannot join a room. Please try a current Chrome, Edge or Firefox.'; return; }
+		kept('name',box.value); $('cover').hidden=true; $('visit').hidden=false; $('canvas').hidden=true; tell('looking');
+		try{ await document.documentElement.requestFullscreen(); if(navigator.keyboard&&navigator.keyboard.lock) await navigator.keyboard.lock(); }catch(x){}
+		if(navigator.wakeLock) navigator.wakeLock.request('screen').catch(()=>{});
+		let greeted=false;
+		const visit=window.visiting=await Room.visit({name:Room.plain(box.value,16),code:$('code').value,password:$('word').value,video:$('screen'),status:s=>{ tell(s); if(s==='live'&&!greeted){ greeted=true; $('keys').hidden=false; setTimeout(()=>{ $('keys').hidden=true; },14000); } }});
+		$('note').addEventListener('click',()=>$('screen').play().then(()=>tell('live')).catch(()=>{}));
+		addEventListener('keydown',x=>{ if(x.code==='KeyH') $('keys').hidden=!$('keys').hidden; });
+		setInterval(async()=>{ const n=await visit.numbers(); window.lastNumbers=n; $('numbers').textContent=n?n.ping+' ms there and back   '+n.pictures+' pictures a second   '+n.mbit+' Mbit/s':''; },1000);
+	});
+}
+
+</script>
 <script src="index.js?v=c430d0e8fbfd"></script>
 <script>
-const FILES={"index.pck": [{"name": "index.pck.part00", "size": 36268420, "hash": "51d9871e29ed"}, {"name": "index.pck.part01", "size": 32355145, "hash": "ba2e19bf55cb"}, {"name": "index.pck.part02", "size": 28548399, "hash": "240ab5203977"}, {"name": "index.pck.part03", "size": 40893239, "hash": "a8fb0afe0e68"}, {"name": "index.pck.part04", "size": 41270449, "hash": "407f7356e6dd"}, {"name": "index.pck.part05", "size": 40390833, "hash": "49435c4a9f06"}, {"name": "index.pck.part06", "size": 40372511, "hash": "6b1c303c9bed"}, {"name": "index.pck.part07", "size": 39257777, "hash": "bc0e1292fdac"}, {"name": "index.pck.part08", "size": 40219442, "hash": "9263c5c53a80"}, {"name": "index.pck.part09", "size": 40368377, "hash": "d8d19f09c74e"}, {"name": "index.pck.part10", "size": 40409043, "hash": "718896ed7073"}, {"name": "index.pck.part11", "size": 19947595, "hash": "ac8ee13d166d"}], "index.wasm": [{"name": "index.wasm.part00", "size": 9564619, "hash": "7b4c30222b2e"}]}, SHADERS='shaders.bin?v=a08775cdae69', CONFIG={"args": [], "canvasResizePolicy": 2, "emscriptenPoolSize": 8, "ensureCrossOriginIsolationHeaders": true, "executable": "index", "experimentalVK": false, "fileSizes": {"index.pck": 483877716, "index.wasm": 32012415}, "focusCanvas": true, "gdextensionLibs": [], "godotPoolSize": 4};
+if(!joining){
+const FILES={"index.pck": [{"name": "index.pck.part00", "size": 36266652, "hash": "71b4c62eb1f5"}, {"name": "index.pck.part01", "size": 32356755, "hash": "31dd533a0cdb"}, {"name": "index.pck.part02", "size": 28547306, "hash": "85bb425efa5b"}, {"name": "index.pck.part03", "size": 40892300, "hash": "21daaf5f87f7"}, {"name": "index.pck.part04", "size": 41265531, "hash": "02543ec28767"}, {"name": "index.pck.part05", "size": 40390393, "hash": "ba8df8d1a753"}, {"name": "index.pck.part06", "size": 40383661, "hash": "0d4af5cd71a6"}, {"name": "index.pck.part07", "size": 40294311, "hash": "c9ada07c964c"}, {"name": "index.pck.part08", "size": 39241494, "hash": "bb01920e4b19"}, {"name": "index.pck.part09", "size": 40311442, "hash": "5c2639cde406"}, {"name": "index.pck.part10", "size": 40380272, "hash": "a8e9f514717c"}, {"name": "index.pck.part11", "size": 27189498, "hash": "b11215d9b998"}], "index.wasm": [{"name": "index.wasm.part00", "size": 9564619, "hash": "7b4c30222b2e"}]}, SHADERS='shaders.bin?v=39629eda8ec2', CONFIG={"args": [], "canvasResizePolicy": 2, "emscriptenPoolSize": 8, "ensureCrossOriginIsolationHeaders": true, "executable": "index", "experimentalVK": false, "fileSizes": {"index.pck": 491185436, "index.wasm": 32012415}, "focusCanvas": true, "gdextensionLibs": [], "godotPoolSize": 4};
 // Prepares the drawing programs the game is going to need while the game is still being
 // downloaded: side by side, where the game would make them one after the other with the page
 // standing still. They are made in the game's own drawing context, and handed over when the
@@ -51,10 +398,20 @@ window.warmUp=(async()=>{
 		const known=new Set(texts), waiting=new Map(), P=WebGL2RenderingContext.prototype, plain={};
 		for(const n of ['createShader','shaderSource','compileShader','attachShader','linkProgram','getShaderParameter']) plain[n]=P[n];
 		const key=(v,f)=>v+'\u0000'+f;
+		// Of every material the engine also asks for the version with everything switched on: lightmap,
+		// fog, sky and every kind of lamp at once. It is never drawn with (nothing in the game has all of
+		// that, and whatever has less gets a version of its own), but it is the slowest to make: 244 of
+		// 531 programs. So the game gets an empty one that says yes to everything.
+		const seen=new Map(), spare=x=>{
+			let is=seen.get(x);
+			if(is===undefined){ const top=x.slice(0,6000); is=/^#define USE_RADIANCE_MAP\s*$/m.test(top)&&!/^#define DISABLE_(LIGHTMAP|FOG|LIGHT_\w+)\s*$/m.test(top); seen.set(x,is); }
+			return is;
+		};
+		let hollow=false, now=null, ids=0;
 		// What the game sees from now on.
 		gl.createShader=k=>{ const s=plain.createShader.call(gl,k); if(s) s.kind=k; return s; };
 		gl.shaderSource=(s,x)=>{ s.text=x; plain.shaderSource.call(gl,s,x); };
-		gl.compileShader=s=>{ if(known.has(s.text)) s.later=true; else plain.compileShader.call(gl,s); };
+		gl.compileShader=s=>{ if(known.has(s.text)||spare(s.text)) s.later=true; else plain.compileShader.call(gl,s); };
 		gl.getShaderParameter=(s,what)=>s.later&&what===gl.COMPILE_STATUS?true:plain.getShaderParameter.call(gl,s,what);
 		gl.attachShader=(p,s)=>{ if(s.kind===gl.VERTEX_SHADER) p.v=s; else p.f=s; plain.attachShader.call(gl,p,s); };
 		// A finished one that nobody uses. Where it is still being made, this waits for just that one.
@@ -67,22 +424,40 @@ window.warmUp=(async()=>{
 			return null;
 		};
 		const put=(k,q)=>{ if(!waiting.has(k)) waiting.set(k,[]); waiting.get(k).push(q); };
+		// How many of each kind there are, whoever made them.
+		const have=new Map(), one=k=>have.set(k,(have.get(k)||0)+1);
 		const live=new Map(), note=(p,k)=>{      // Only while the list is being made (README.md).
 			const n=(live.get(k)||0)+1, old=window.__made.get(k); live.set(k,n);
-			window.__made.set(k,{v:p.v.text,f:p.f.text,a:p.a||[],t:p.t||null,n:Math.max(n,old?old.n:0)});
+			window.__made.set(k,{v:p.v.text,f:p.f.text,a:p.a||[],t:p.t||null,n:Math.max(n,old?old.n:0),who:old?old.who:{}});
 		};
 		gl.linkProgram=p=>{
+			if(p.v&&p.f&&spare(p.v.text)&&spare(p.f.text)){ p.empty=true; state.spared=(state.spared||0)+1; return; }
 			p.key=p.v&&p.f?key(p.v.text,p.f.text):null;
 			if(window.__made&&p.key) note(p,p.key);
 			const q=p.key&&take(p.key);
 			if(q){ p.made=q; state.used++; return; }
-			state.missed++;
+			state.missed++; if(p.key) one(p.key);
 			if(window.__lost) window.__lost.push([Math.round(performance.now()),known.has(p.v.text)&&known.has(p.f.text),p.f.text]);
 			for(const s of [p.v,p.f]) if(s&&s.later){ s.later=false; plain.compileShader.call(gl,s); }
 			plain.linkProgram.call(gl,p);
 		};
 		for(const n of ['useProgram','getProgramParameter','getProgramInfoLog','getUniformLocation','getUniformBlockIndex','uniformBlockBinding','getActiveUniform','getActiveUniforms','getActiveUniformBlockParameter','getActiveUniformBlockName','getActiveAttrib','getAttribLocation','getFragDataLocation','getTransformFeedbackVarying','validateProgram','getUniform','getUniformIndices']){
 			const f=P[n]; gl[n]=(p,...more)=>f.call(gl,p&&p.made||p,...more);
+		}
+		// An empty one has nothing in it, and nothing is ever drawn with it. If it should happen after
+		// all, that one thing is missing from the picture, and the console says so.
+		const full={}; for(const n of ['useProgram','getProgramParameter','getProgramInfoLog','getUniformLocation','getUniformBlockIndex','uniformBlockBinding']) full[n]=gl[n];
+		gl.useProgram=p=>{ now=p; hollow=!!(p&&p.empty); if(!hollow) full.useProgram(p); };
+		gl.getProgramParameter=(p,what)=>p&&p.empty?(what===gl.LINK_STATUS?true:0):full.getProgramParameter(p,what);
+		gl.getProgramInfoLog=p=>p&&p.empty?'':full.getProgramInfoLog(p);
+		gl.getUniformLocation=(p,n)=>p&&p.empty?null:full.getUniformLocation(p,n);
+		gl.getUniformBlockIndex=(p,n)=>p&&p.empty?gl.INVALID_INDEX:full.getUniformBlockIndex(p,n);
+		gl.uniformBlockBinding=(p,i,b)=>{ if(!(p&&p.empty)) full.uniformBlockBinding(p,i,b); };
+		for(const n of ['drawArrays','drawElements','drawArraysInstanced','drawElementsInstanced','drawRangeElements']){
+			const f=P[n]; gl[n]=(...all)=>{
+				if(window.__scene&&now&&now.key){ const who=(window.__made.get(now.key)||{who:{}}).who; (who[__scene]=who[__scene]||{})[now.id=now.id||++ids]=1; }      // While the list is being made.
+				if(!hollow) return f.apply(gl,all); if(!state.skipped) console.warn('Something was drawn with an empty program: see warm.js'); state.skipped=(state.skipped||0)+1;
+			};
 		}
 		// The game throws them away with every scene and asks for the same ones again in the next.
 		const remove=P.deleteProgram;
@@ -101,10 +476,26 @@ window.warmUp=(async()=>{
 			const q=P.createProgram.call(gl); plain.attachShader.call(gl,q,shader(gl.VERTEX_SHADER,p.v)); plain.attachShader.call(gl,q,shader(gl.FRAGMENT_SHADER,p.f));
 			for(const [i,n] of p.a) P.bindAttribLocation.call(gl,q,i,n);
 			if(p.t) P.transformFeedbackVaryings.call(gl,q,p.t[0],p.t[1]);
-			plain.linkProgram.call(gl,q); put(key(texts[p.v],texts[p.f]),q); return q;
+			plain.linkProgram.call(gl,q); put(p.key,q); one(p.key); return q;
+		};
+		// The second one of a kind is only needed when the first is there already.
+		const count=new Map();
+		for(const p of data.programs){ p.key=key(texts[p.v],texts[p.f]); count.set(p.key,(count.get(p.key)||0)+1); p.nth=count.get(p.key); }
+		const makeOnce=p=>p.q||(have.get(p.key)||0)>=p.nth?null:(p.q=make(p));
+		// Somebody on the select or roster page wants to see this scene (PageSet.is_ready()): what is
+		// still missing for it is made side by side, and the answer is yes once all of it is there. The
+		// game would make one after the other while everything stands still, for up to two seconds.
+		window.wantScene=id=>{
+			if(!side) return true;
+			let ready=true;
+			for(const i of (data.scenes||{})[id]||[]){
+				const p=data.programs[i]; makeOnce(p);
+				if(p.q&&!p.done){ if(P.getProgramParameter.call(gl,p.q,side.COMPLETION_STATUS_KHR)) p.done=true; else ready=false; }
+			}
+			return ready;
 		};
 		// Those for the way to the first bell, and Play as soon as they are there ...
-		for(const p of data.programs.slice(0,data.core)){ open.push(make(p)); await new Promise(r=>setTimeout(r,2)); }
+		for(const p of data.programs.slice(0,data.core)){ open.push(makeOnce(p)); await new Promise(r=>setTimeout(r,2)); }
 		while(open.length){
 			for(let i=open.length-1;i>=0;i--){
 				if(side&&!P.getProgramParameter.call(gl,open[i],side.COMPLETION_STATUS_KHR)) continue;
@@ -117,13 +508,23 @@ window.warmUp=(async()=>{
 		console.log('Prepared '+state.all+' of '+data.programs.length+' drawing programs after '+Math.round(performance.now())+' ms');
 		// ... the others while somebody is still looking at the menu, a few at a time. The game says
 		// when a match begins (Quality.tell_the_page()): then everything belongs to the match.
-		(async()=>{ for(const p of data.programs.slice(data.core)){ while(state.pause) await new Promise(r=>setTimeout(r,250)); make(p); await new Promise(r=>setTimeout(r,120)); state.done++; } console.log('Prepared the others after '+Math.round(performance.now())+' ms'); })();
+		// Firefox makes them one after the other and everything waits for it, so there each is made
+		// when it is needed: the menu was a slide show before (2026-12-31).
+		if(!side) return;
+		(async()=>{ for(const p of data.programs.slice(data.core)){ while(state.pause) await new Promise(r=>setTimeout(r,250)); if(makeOnce(p)) await new Promise(r=>setTimeout(r,90)); state.done++; } console.log('Prepared the others after '+Math.round(performance.now())+' ms'); })();
 	}catch(e){ console.log('Could not prepare: '+e); }
 })();
 
-const $=id=>document.getElementById(id), rest=ms=>new Promise(r=>setTimeout(r,ms));
 const total=Object.values(FILES).flat().reduce((sum,p)=>sum+p.size,0), got=new Map();
 let ready=false, started=null; const go=new Promise(r=>{ started=r; });
+
+if(slowCard){
+	const chip=(card.match(/(Intel|AMD|Radeon|Mali|Adreno|SwiftShader|Microsoft Basic)[^,(]*(\([^)]*\)[^,(]*)*/i)||[card])[0].replace(/\((R|TM)\)/gi,'').replace(/\s+(0x|Direct3D|vs_).*$/i,'').trim();
+	$('slow').textContent='This browser is using the slower graphics chip ('+chip+'), so the picture is a little softer. If this computer also has an NVIDIA or AMD card: in Windows open Settings > System > Display > Graphics, add this browser, choose High performance, close the browser completely and come back.';
+	$('slow').hidden=false;
+}
+
+if(/firefox/i.test(navigator.userAgent)) $('more').textContent='Firefox takes about two minutes to prepare this game, every time. Chrome and Edge are much quicker and run it more smoothly.';
 
 function show(){
 	if(ready) return;
@@ -192,7 +593,7 @@ function offer(){
 	if(new URLSearchParams(location.search).has('a')) begin();
 }
 async function begin(){
-	$('play').hidden=true; $('what').textContent='Opening the doors. The picture stands still for a few seconds.';
+	$('play').hidden=$('friends').hidden=$('room').hidden=true; $('what').textContent='Opening the doors. The picture stands still for a few seconds.';
 	try{ await document.documentElement.requestFullscreen(); if(navigator.keyboard&&navigator.keyboard.lock) await navigator.keyboard.lock(['Escape']); }catch(e){}
 	await rest(120); started();
 }
@@ -205,10 +606,11 @@ $('play').addEventListener('click',begin);
 	const turn=setInterval(show,250);
 	try{
 		await new Engine(CONFIG).startGame({});
-		clearInterval(turn); requestAnimationFrame(()=>requestAnimationFrame(()=>{ $('cover').remove(); $('canvas').focus(); }));
+		clearInterval(turn); requestAnimationFrame(()=>requestAnimationFrame(()=>{ $('cover').remove(); $('canvas').focus(); if(hosting) hosting.started(); }));
 	}catch(e){ clearInterval(turn); console.error(e); fail(e&&e.message||String(e)); }
 })();
 
+}
 </script>
 </body>
 </html>
