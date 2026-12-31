@@ -32,7 +32,8 @@ html,body{margin:0;height:100%;background:#000;color:#f4f1fa;overflow:hidden;fon
 #cover:has(.box:not([hidden])) #more{display:none}
 .toast{position:fixed;left:18px;top:16px;z-index:5;padding:10px 18px;font-size:17px;color:#fff;background:#140d1fe6;border-left:5px solid #e6b843;opacity:0;transition:opacity .3s;pointer-events:none}
 .toast.on{opacity:1}
-#screen{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+#screen,#clear{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+#clear[hidden]{display:none}
 #note{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:4;padding:16px 26px;font-size:20px;text-align:center;background:#140d1fe6;border-left:6px solid #e6b843}
 #numbers{position:fixed;left:10px;bottom:8px;z-index:3;font-size:13px;color:#ffffffa0;text-shadow:0 1px 2px #000;pointer-events:none}
 #keys{position:fixed;right:14px;bottom:12px;z-index:3;font-size:14px;line-height:1.7;color:#fff;background:#140d1fd0;padding:10px 16px;pointer-events:none}
@@ -63,7 +64,7 @@ html,body{margin:0;height:100%;background:#000;color:#f4f1fa;overflow:hidden;fon
 	<p id="slow" hidden></p>
 </div>
 <div id="visit" hidden>
-	<video id="screen" playsinline></video>
+	<video id="screen" playsinline></video><canvas id="clear" hidden></canvas>
 	<div id="note" role="status"></div><div id="numbers"></div>
 	<div id="keys" hidden>Move: W A S D &nbsp; Jump, choose: Space &nbsp; Hands: left and right mouse button<br>Kick: F &nbsp; Headbutt, back: C or Esc &nbsp; Lift, throw: Shift &nbsp; Finishers: R and G<br>Taunts: arrow keys &nbsp; Counter: 1 2 3 4 &nbsp; Pause: P &nbsp; This list: H</div>
 </div>
@@ -206,7 +207,7 @@ window.Room=(()=>{
 	function plug(g,on){ const e=new Event(on?'gamepadconnected':'gamepaddisconnected'); Object.defineProperty(e,'gamepad',{value:asPad(g)}); window.dispatchEvent(e); }
 
 	// ---- the host ----------------------------------------------------------------------------
-	let board=null, picture=null, sound=null, playing=false, news=()=>{}, how={points:(+asked.get('send')||810)**2*16/9,rate:(+asked.get('rate')||8)*1e6,codec:asked.get('codec')||'vp8'};
+	let board=null, picture=null, sound=null, playing=false, news=()=>{}, how={points:(+asked.get('send')||1080)**2*16/9,rate:(+asked.get('rate')||0)*1e6,codec:asked.get('codec')||(/firefox/i.test(navigator.userAgent)?'vp8':'h264'),start:+(asked.get('start')??8000)};
 	function say(g,what){ if(g.talk&&g.talk.readyState==='open') g.talk.send(JSON.stringify(what)); }
 	// Whatever the engine sends to the loudspeakers goes to the guests as well.
 	function listen(){
@@ -237,8 +238,8 @@ window.Room=(()=>{
 		const pc=g.pc=new RTCPeerConnection({iceServers:HELP,bundlePolicy:'max-bundle'});
 		if(!picture){ picture=document.getElementById('canvas').captureStream(60); picture.getVideoTracks()[0].contentHint='motion'; }
 		const way=pc.addTransceiver(picture.getVideoTracks()[0],{direction:'sendonly',streams:[picture]});
-		// Measured on 2026-12-31 with the real game: VP8 gets 60 pictures a second at this size and costs
-		// 4 ms each. AV1 is sharper but only gets 25 to 45, H264 shrinks to half the size.
+		// Measured on 2026-12-31 with the real game in 1080p: H264 is clean with 20 Mbit/s and gets about 50
+		// pictures a second; VP8 and AV1 get 30 to 40. With 8 Mbit/s all of them smear the crowd and the floor.
 		try{ const can=RTCRtpSender.getCapabilities('video').codecs, h=can.filter(c=>c.mimeType.toLowerCase()==='video/'+how.codec); if(h.length&&way.setCodecPreferences) way.setCodecPreferences([...h,...can.filter(c=>!h.includes(c))]); }catch(e){}
 		if(sound) pc.addTransceiver(sound.getAudioTracks()[0],{direction:'sendonly',streams:[picture]});
 		const keys=pc.createDataChannel('pad',{ordered:false,maxRetransmits:0}); keys.binaryType='arraybuffer'; g.talk=pc.createDataChannel('talk');
@@ -249,18 +250,50 @@ window.Room=(()=>{
 		await pc.setLocalDescription(await pc.createOffer()); await gathered(pc);
 		if(g.pc===pc) board.send({to:g.key,do:'offer',visit:m.visit,sdp:pc.localDescription.sdp});
 	}
-	async function answered(m){ const g=guests.get(m.from); if(!g||!g.pc||g.visit!==m.visit||g.pc.signalingState!=='have-local-offer') return; await g.pc.setRemoteDescription({type:'answer',sdp:String(m.sdp)}); }
+	async function answered(m){ const g=guests.get(m.from); if(!g||!g.pc||g.visit!==m.visit||g.pc.signalingState!=='have-local-offer') return; g.answer=String(m.sdp); g.near=g.far=0; await g.pc.setRemoteDescription({type:'answer',sdp:sooner(g.answer)}); }
+	// A browser begins with a poor picture and feels its way up. This lets it begin higher.
+	function sooner(sdp,least=0){
+		if(!how.start) return sdp;
+		const at=sdp.indexOf('m=video'); if(at<0) return sdp;
+		let end=sdp.indexOf('\r\nm=',at+7); if(end<0) end=sdp.length;
+		const video=sdp.slice(at,end), add='x-google-start-bitrate='+how.start+(least?';x-google-min-bitrate='+least:'');
+		const better=video.replace(/a=rtpmap:(\d+) (?:VP8|VP9|H264|AV1)\/90000\r\n/gi,(line,n)=>{ const has=new RegExp('a=fmtp:'+n+' ').test(video); return has?line:line+'a=fmtp:'+n+' '+add+'\r\n'; }).replace(/a=fmtp:(\d+) (?!apt=|x-google)([^\r]*)/g,(l,n,rest)=>new RegExp('a=rtpmap:'+n+' (?:VP9|H264|AV1)/','i').test(video)?l+';'+add:l);
+		return sdp.slice(0,at)+better+sdp.slice(end);
+	}
 	// Their place is kept for a minute: whoever comes back goes on as the same player.
 	function lost(g,pc){ pc.close(); if(g.pc!==pc) return; g.pc=null; g.pad=REST; toast(g.name+' has lost the connection'); news(); setTimeout(()=>{ if(!g.pc) drop(g); },60000); }
 	function drop(g){ if(!guests.has(g.key)) return; if(g.pc){ const pc=g.pc; g.pc=null; pc.close(); } if(g.index>=0){ plug(g,false); toast(g.name+' has left'); } guests.delete(g.key); news(); }
-	// Never larger than the guests need, and rather small than jerky.
+	// Two browsers on one computer or in one home: small stutters look like a slow connection there and
+	// would hold the picture down for good. So such a connection is trusted, until it loses something.
+	// Only this end needs to know, so the same answer is read once more.
+	async function trust(g,stats){
+		const pair=stats.find(r=>r.type==='candidate-pair'&&r.nominated&&r.state==='succeeded'), far=stats.find(r=>r.type==='remote-inbound-rtp'&&r.kind==='video'), pc=g.pc;
+		if(!pair||!g.answer||g.far||pc.signalingState!=='stable') return;
+		const near=pair.totalRoundTripTime/Math.max(1,pair.responsesReceived)<0.008&&pair.responsesReceived>1, lossy=far&&far.fractionLost>0.05;
+		if(g.near?!lossy:!near||lossy) return;
+		if(g.near) g.far=1; g.near=1;
+		await pc.setLocalDescription(await pc.createOffer()); await pc.setRemoteDescription({type:'answer',sdp:sooner(g.answer,g.far?0:guests.size>1?7000:12000)});
+	}
+	// The size follows from how much the connection carries and how long this computer needs for a
+	// picture: rather a little smaller than smeared or jerky, and the match always comes first. The
+	// In a match it is 0.64 of the most: from a button to the picture that is 55 ms instead of 70. The
+	// browser would do some of this by itself, but it takes half a minute to dare a larger picture again.
 	async function trim(){
-		const live=[...guests.values()].filter(g=>g.pc&&g.pc.connectionState==='connected'), c=document.getElementById('canvas'), all=c.width*c.height||1;
+		const live=[...guests.values()].filter(g=>g.pc&&g.pc.connectionState==='connected'), c=document.getElementById('canvas'), all=c.width*c.height||1, many=Math.min(3,live.length);
 		for(const g of live) for(const s of g.pc.getSenders()) if(s.track&&s.track.kind==='video'){
+			const stats=[...(await s.getStats()).values()], v=stats.find(r=>r.type==='outbound-rtp'), was=g.sent; await trust(g,stats).catch(console.error); g.share=g.share||1;
+			if(v&&was&&v.framesEncoded-was.framesEncoded>60){
+				const ms=1000*(v.totalEncodeTime-was.totalEncodeTime)/(v.framesEncoded-was.framesEncoded), rough=(v.qpSum-was.qpSum)/(v.framesEncoded-was.framesEncoded), h264=how.codec==='h264'; g.sent=v;
+				// A calm picture, such as a menu, needs little and can be large all the same.
+				if(rough<(h264?26:35)) g.calm=Math.min(5,(g.calm||1)*1.3); else if(rough>(h264?31:60)) g.calm=Math.max(1,(g.calm||1)*0.7);
+				if(ms>13.5) g.share=Math.max(0.35,g.share*0.85); else if(ms<8&&g.share<1) g.share=Math.min(1,g.share*1.12);
+			} else if(v&&(!was||v.framesEncoded<was.framesEncoded)) g.sent=v;
 			const p=s.getParameters(); if(!p.encodings||!p.encodings.length) continue;
-			const small=Math.max(1,Math.sqrt(all/how.points)), rate=live.length>2?how.rate*0.7:how.rate, e=p.encodings[0];
-			if(e.scaleResolutionDownBy===small&&e.maxBitrate===rate) continue;
-			e.scaleResolutionDownBy=small; e.maxBitrate=rate; e.maxFramerate=60; e.priority=e.networkPriority='high'; p.degradationPreference='maintain-framerate';
+			const rate=how.rate?how.rate:[20,20,14,10][many]*1e6, e=p.encodings[0], carries=(v&&v.targetBitrate||how.start*1000)/5.5*(g.calm||1);
+			const points=Math.max(250000,Math.min(how.points*g.share/[1,1,1.25,1.8][many]*(window.warmState&&!window.warmState.pause?1:0.64),carries)), small=Math.max(1,Math.sqrt(all/points));
+			// Every new size costs a whole new picture, so small differences wait. Smaller goes at once.
+			const change=small/(e.scaleResolutionDownBy||1); if(e.maxBitrate===rate&&change>0.93&&change<1.05&&!(small===1&&change<1)) continue;
+			e.scaleResolutionDownBy=small; e.maxBitrate=rate; e.maxFramerate=60; e.priority=e.networkPriority='high'; p.degradationPreference='maintain-resolution';
 			await s.setParameters(p).catch(()=>{});
 		}
 	}
@@ -325,6 +358,48 @@ window.Room=(()=>{
 	return {host,visit,nameOf,plain,how,guests,pads,wrap,unwrap};
 })();
 
+// The picture a guest sees is smaller than their screen. A browser enlarges it softly; this does it
+// with a sharper filter and brings out the edges a little, without rings around them. Where it
+// cannot be done, or takes too long, the plain picture stays.
+window.Clear=(()=>{
+	const VERTEX=`#version 300 es
+out vec2 at; void main(){ vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1)*2.0; at=vec2(p.x,1.0-p.y); gl_Position=vec4(p*2.0-1.0,0,1); }`;
+	// Catmull-Rom out of nine reads, then a sharpening that stays between the darkest and the lightest neighbour.
+	const FRAGMENT=`#version 300 es
+precision highp float; uniform sampler2D film; uniform vec2 size; uniform float edge; in vec2 at; out vec4 color;
+vec3 T(vec2 p){ return texture(film,p/size).rgb; }
+void main(){
+	vec2 p=at*size, c=floor(p-0.5)+0.5, f=p-c;
+	vec2 w0=f*(-0.5+f*(1.0-0.5*f)), w1=1.0+f*f*(-2.5+1.5*f), w2=f*(0.5+f*(2.0-1.5*f)), w3=f*f*(-0.5+0.5*f), w=w1+w2, m=c+w2/w, a=c-1.0, b=c+2.0;
+	vec3 middle=T(m), up=T(vec2(m.x,a.y)), down=T(vec2(m.x,b.y)), left=T(vec2(a.x,m.y)), right=T(vec2(b.x,m.y));
+	vec3 s=T(a)*w0.x*w0.y+up*w.x*w0.y+T(vec2(b.x,a.y))*w3.x*w0.y+left*w0.x*w.y+middle*w.x*w.y+right*w3.x*w.y+T(vec2(a.x,b.y))*w0.x*w3.y+down*w.x*w3.y+T(b)*w3.x*w3.y;
+	vec3 n=T(p+vec2(0,-1)), e=T(p+vec2(1,0)), u=T(p+vec2(0,1)), v=T(p+vec2(-1,0));
+	vec3 low=min(middle,min(min(n,e),min(u,v))), high=max(middle,max(max(n,e),max(u,v)));
+	color=vec4(clamp(s+(s-(n+e+u+v)*0.25)*edge,low,high),1.0);
+}`;
+	return (video,canvas)=>{
+		if(!video.requestVideoFrameCallback||new URLSearchParams(location.search).has('plain')) return;
+		const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,desynchronized:true,powerPreference:'high-performance'}); if(!gl) return;
+		const made=(kind,text)=>{ const s=gl.createShader(kind); gl.shaderSource(s,text); gl.compileShader(s); return s; }, program=gl.createProgram();
+		gl.attachShader(program,made(gl.VERTEX_SHADER,VERTEX)); gl.attachShader(program,made(gl.FRAGMENT_SHADER,FRAGMENT)); gl.linkProgram(program);
+		if(!gl.getProgramParameter(program,gl.LINK_STATUS)){ console.warn('Clear: '+gl.getProgramInfoLog(program)); return; }
+		gl.useProgram(program); const size=gl.getUniformLocation(program,'size'); gl.uniform1f(gl.getUniformLocation(program,'edge'),0.55);
+		gl.bindTexture(gl.TEXTURE_2D,gl.createTexture()); for(const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D,k,v);
+		let took=0, off=false, drawn=0; const stop=why=>{ if(off) return; off=true; canvas.hidden=true; console.log('Clear: off, '+why); };
+		canvas.addEventListener('webglcontextlost',()=>stop('lost'));
+		function draw(){
+			if(off) return; video.requestVideoFrameCallback(draw);
+			const w=video.videoWidth, h=video.videoHeight; if(!w||!h) return;
+			const ratio=(window.devicePixelRatio||1), fit=Math.min(innerWidth*ratio/w,innerHeight*ratio/h,2160/h), W=Math.round(w*fit), H=Math.round(h*fit), began=performance.now();
+			if(canvas.width!==W||canvas.height!==H){ canvas.width=W; canvas.height=H; gl.viewport(0,0,W,H); }
+			try{ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,video); }catch(e){ stop(e.message); return; }
+			gl.uniform2f(size,w,h); gl.drawArrays(gl.TRIANGLES,0,3); if(drawn++===0) canvas.hidden=false;
+			took+=(Math.min(50,performance.now()-began)-took)*0.03; api.took=took; if(drawn>120&&took>7) stop('it takes '+took.toFixed(1)+' ms');
+		}
+		const api={took:0,get on(){ return !off&&drawn>0; }}; video.requestVideoFrameCallback(draw); return api;
+	};
+})();
+
 const $=id=>document.getElementById(id), rest=ms=>new Promise(r=>setTimeout(r,ms));
 // The page around a room: opening one, inviting, and coming to somebody else's.
 const joining=new URLSearchParams(location.search).has('join');
@@ -366,7 +441,7 @@ if(joining){
 		kept('name',box.value); $('cover').hidden=true; $('visit').hidden=false; $('canvas').hidden=true; tell('looking');
 		try{ await document.documentElement.requestFullscreen(); if(navigator.keyboard&&navigator.keyboard.lock) await navigator.keyboard.lock(); }catch(x){}
 		if(navigator.wakeLock) navigator.wakeLock.request('screen').catch(()=>{});
-		let greeted=false;
+		let greeted=false; window.clearer=Clear($('screen'),$('clear'));
 		const visit=window.visiting=await Room.visit({name:Room.plain(box.value,16),code:$('code').value,password:$('word').value,video:$('screen'),status:s=>{ tell(s); if(s==='live'&&!greeted){ greeted=true; $('keys').hidden=false; setTimeout(()=>{ $('keys').hidden=true; },14000); } }});
 		$('note').addEventListener('click',()=>$('screen').play().then(()=>tell('live')).catch(()=>{}));
 		addEventListener('keydown',x=>{ if(x.code==='KeyH') $('keys').hidden=!$('keys').hidden; });
