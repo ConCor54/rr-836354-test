@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Rumble Ropes</title>
+<link rel="icon" href="index.icon.png">
+<style>
+html,body{margin:0;height:100%;background:#000;color:#f4f1fa;overflow:hidden;font-family:"Segoe UI",system-ui,sans-serif}
+#canvas{display:block;outline:none}
+#cover{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;text-align:center;background:radial-gradient(circle at 50% 38%,#26123f 0,#0b0710 46%,#000 78%)}
+#cover img{width:min(300px,46vw,38vh);height:auto}
+#bar{width:min(440px,78vw);height:10px;border-radius:5px;background:#241a33;overflow:hidden}
+#fill{height:100%;width:0;background:linear-gradient(90deg,#6a1fc2,#e6b843)}
+#what{min-height:1.5em;font-size:17px}
+#more{max-width:min(560px,86vw);font-size:14px;line-height:1.5;color:#a99fbb;margin:0}
+#play{font:italic 800 26px "Segoe UI",system-ui,sans-serif;letter-spacing:.06em;color:#fff;background:#6a1fc2;border:0;border-left:7px solid #e6b843;padding:14px 54px;cursor:pointer;transform:skewX(-8deg)}
+#play:hover,#play:focus-visible{background:#7f31dc;outline:3px solid #e6b843;outline-offset:3px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0">This browser cannot show the game.</canvas>
+<div id="cover">
+	<img src="index.png" alt="Rumble Ropes">
+	<div id="bar" role="progressbar" aria-label="Loading"><div id="fill"></div></div>
+	<div id="what" aria-live="polite">Loading</div>
+	<button id="play" hidden>PLAY</button>
+	<p id="more">Best on a computer, in Chrome or Edge. The first visit downloads the whole game; after that this browser remembers it. For a controller: connect it and press any button on it.</p>
+</div>
+<script src="index.js?v=c430d0e8fbfd"></script>
+<script>
+const FILES={"index.pck": [{"name": "index.pck.part00", "size": 36268420, "hash": "51d9871e29ed"}, {"name": "index.pck.part01", "size": 32355145, "hash": "ba2e19bf55cb"}, {"name": "index.pck.part02", "size": 28548399, "hash": "240ab5203977"}, {"name": "index.pck.part03", "size": 40893239, "hash": "a8fb0afe0e68"}, {"name": "index.pck.part04", "size": 41270449, "hash": "407f7356e6dd"}, {"name": "index.pck.part05", "size": 40390833, "hash": "49435c4a9f06"}, {"name": "index.pck.part06", "size": 40372511, "hash": "6b1c303c9bed"}, {"name": "index.pck.part07", "size": 39257777, "hash": "bc0e1292fdac"}, {"name": "index.pck.part08", "size": 40219442, "hash": "9263c5c53a80"}, {"name": "index.pck.part09", "size": 40368377, "hash": "d8d19f09c74e"}, {"name": "index.pck.part10", "size": 40409043, "hash": "718896ed7073"}, {"name": "index.pck.part11", "size": 19947595, "hash": "ac8ee13d166d"}], "index.wasm": [{"name": "index.wasm.part00", "size": 9564619, "hash": "7b4c30222b2e"}]}, SHADERS='shaders.bin?v=a08775cdae69', CONFIG={"args": [], "canvasResizePolicy": 2, "emscriptenPoolSize": 8, "ensureCrossOriginIsolationHeaders": true, "executable": "index", "experimentalVK": false, "fileSizes": {"index.pck": 483877716, "index.wasm": 32012415}, "focusCanvas": true, "gdextensionLibs": [], "godotPoolSize": 4};
+// Prepares the drawing programs the game is going to need while the game is still being
+// downloaded: side by side, where the game would make them one after the other with the page
+// standing still. They are made in the game's own drawing context, and handed over when the
+// game asks for the same one. Whatever is not on the list is made the ordinary way.
+window.warmUp=(async()=>{
+	const state=window.warmState={done:0,all:0,used:0,missed:0,failed:0};
+	try{
+		const answer=await fetch(SHADERS);
+		if(!answer.ok) return;
+		const data=JSON.parse(await new Response(answer.body.pipeThrough(new DecompressionStream('gzip'))).text());
+		const canvas=document.getElementById('canvas');
+		const gl=canvas.getContext('webgl2',{alpha:false,depth:true,stencil:false,antialias:false,premultipliedAlpha:true,preserveDrawingBuffer:true,powerPreference:'high-performance'});
+		if(!gl) return;
+		for(const e of gl.getSupportedExtensions()) if(!e.includes('lose_context')&&!e.includes('debug')) gl.getExtension(e);
+		const side=gl.getExtension('KHR_parallel_shader_compile');
+		const texts=data.texts.map(rows=>rows.map(n=>data.lines[n]).join('\n'));
+		const known=new Set(texts), waiting=new Map(), P=WebGL2RenderingContext.prototype, plain={};
+		for(const n of ['createShader','shaderSource','compileShader','attachShader','linkProgram','getShaderParameter']) plain[n]=P[n];
+		const key=(v,f)=>v+'\u0000'+f;
+		// What the game sees from now on.
+		gl.createShader=k=>{ const s=plain.createShader.call(gl,k); if(s) s.kind=k; return s; };
+		gl.shaderSource=(s,x)=>{ s.text=x; plain.shaderSource.call(gl,s,x); };
+		gl.compileShader=s=>{ if(known.has(s.text)) s.later=true; else plain.compileShader.call(gl,s); };
+		gl.getShaderParameter=(s,what)=>s.later&&what===gl.COMPILE_STATUS?true:plain.getShaderParameter.call(gl,s,what);
+		gl.attachShader=(p,s)=>{ if(s.kind===gl.VERTEX_SHADER) p.v=s; else p.f=s; plain.attachShader.call(gl,p,s); };
+		// A finished one that nobody uses. Where it is still being made, this waits for just that one.
+		const take=k=>{
+			const list=waiting.get(k);
+			while(list&&list.length){
+				const q=list.shift();
+				if(P.getProgramParameter.call(gl,q,gl.LINK_STATUS)) return q;
+			}
+			return null;
+		};
+		const put=(k,q)=>{ if(!waiting.has(k)) waiting.set(k,[]); waiting.get(k).push(q); };
+		const live=new Map(), note=(p,k)=>{      // Only while the list is being made (README.md).
+			const n=(live.get(k)||0)+1, old=window.__made.get(k); live.set(k,n);
+			window.__made.set(k,{v:p.v.text,f:p.f.text,a:p.a||[],t:p.t||null,n:Math.max(n,old?old.n:0)});
+		};
+		gl.linkProgram=p=>{
+			p.key=p.v&&p.f?key(p.v.text,p.f.text):null;
+			if(window.__made&&p.key) note(p,p.key);
+			const q=p.key&&take(p.key);
+			if(q){ p.made=q; state.used++; return; }
+			state.missed++;
+			if(window.__lost) window.__lost.push([Math.round(performance.now()),known.has(p.v.text)&&known.has(p.f.text),p.f.text]);
+			for(const s of [p.v,p.f]) if(s&&s.later){ s.later=false; plain.compileShader.call(gl,s); }
+			plain.linkProgram.call(gl,p);
+		};
+		for(const n of ['useProgram','getProgramParameter','getProgramInfoLog','getUniformLocation','getUniformBlockIndex','uniformBlockBinding','getActiveUniform','getActiveUniforms','getActiveUniformBlockParameter','getActiveUniformBlockName','getActiveAttrib','getAttribLocation','getFragDataLocation','getTransformFeedbackVarying','validateProgram','getUniform','getUniformIndices']){
+			const f=P[n]; gl[n]=(p,...more)=>f.call(gl,p&&p.made||p,...more);
+		}
+		// The game throws them away with every scene and asks for the same ones again in the next.
+		const remove=P.deleteProgram;
+		gl.deleteProgram=p=>{
+			if(!p||!p.key||p.gone) return remove.call(gl,p);
+			p.gone=true;
+			if(window.__made) live.set(p.key,live.get(p.key)-1);
+			if(p.made){ put(p.key,p.made); remove.call(gl,p); } else put(p.key,p);
+		};
+		gl.transformFeedbackVaryings=(p,v,m)=>{ p.t=[Array.from(v),m]; P.transformFeedbackVaryings.call(gl,p,v,m); };
+		gl.bindAttribLocation=(p,i,n)=>{ (p.a=p.a||[]).push([i,n]); P.bindAttribLocation.call(gl,p,i,n); };
+		state.all=data.core;
+		const shaders=new Map(), open=[];
+		const shader=(kind,i)=>{ if(!shaders.has(i)){ const s=plain.createShader.call(gl,kind); plain.shaderSource.call(gl,s,texts[i]); plain.compileShader.call(gl,s); shaders.set(i,s); } return shaders.get(i); };
+		const make=p=>{
+			const q=P.createProgram.call(gl); plain.attachShader.call(gl,q,shader(gl.VERTEX_SHADER,p.v)); plain.attachShader.call(gl,q,shader(gl.FRAGMENT_SHADER,p.f));
+			for(const [i,n] of p.a) P.bindAttribLocation.call(gl,q,i,n);
+			if(p.t) P.transformFeedbackVaryings.call(gl,q,p.t[0],p.t[1]);
+			plain.linkProgram.call(gl,q); put(key(texts[p.v],texts[p.f]),q); return q;
+		};
+		// Those for the way to the first bell, and Play as soon as they are there ...
+		for(const p of data.programs.slice(0,data.core)){ open.push(make(p)); await new Promise(r=>setTimeout(r,2)); }
+		while(open.length){
+			for(let i=open.length-1;i>=0;i--){
+				if(side&&!P.getProgramParameter.call(gl,open[i],side.COMPLETION_STATUS_KHR)) continue;
+				if(!side) P.getProgramParameter.call(gl,open[i],gl.LINK_STATUS);
+				open.splice(i,1); state.done++;
+				if(!side) break;
+			}
+			await new Promise(r=>setTimeout(r,40));
+		}
+		console.log('Prepared '+state.all+' of '+data.programs.length+' drawing programs after '+Math.round(performance.now())+' ms');
+		// ... the others while somebody is still looking at the menu, a few at a time. The game says
+		// when a match begins (Quality.tell_the_page()): then everything belongs to the match.
+		(async()=>{ for(const p of data.programs.slice(data.core)){ while(state.pause) await new Promise(r=>setTimeout(r,250)); make(p); await new Promise(r=>setTimeout(r,120)); state.done++; } console.log('Prepared the others after '+Math.round(performance.now())+' ms'); })();
+	}catch(e){ console.log('Could not prepare: '+e); }
+})();
+
+const $=id=>document.getElementById(id), rest=ms=>new Promise(r=>setTimeout(r,ms));
+const total=Object.values(FILES).flat().reduce((sum,p)=>sum+p.size,0), got=new Map();
+let ready=false, started=null; const go=new Promise(r=>{ started=r; });
+
+function show(){
+	if(ready) return;
+	const have=[...got.values()].reduce((a,b)=>a+b,0), warm=window.warmState||{done:0,all:0};
+	const load=have/total, light=warm.all?warm.done/warm.all:0;
+	$('fill').style.width=(100*(warm.all?0.8*load+0.2*light:load))+'%';
+	if(have<total) $('what').textContent='Downloading: '+Math.round(have/1e6)+' of '+Math.round(total/1e6)+' MB';
+	else $('what').textContent=warm.done<warm.all?'Setting up the lights: '+warm.done+' of '+warm.all:'Nearly there';
+}
+function fail(text){ ready=true; $('play').hidden=true; $('bar').hidden=true; $('what').textContent=text; }
+
+// One piece of the game: from this browser's own store if it has been here before.
+let store=null;
+async function piece(p){
+	const url=p.name+'?v='+p.hash;
+	if(store===null) store=await (async()=>{ try{ return await caches.open('rumble-ropes'); }catch(e){ return false; } })();
+	const kept=store&&await store.match(url).catch(()=>null);
+	if(kept){ const all=await kept.arrayBuffer(); if(all.byteLength===p.size){ got.set(url,p.size); show(); return all; } }
+	for(let tries=0;;tries++){
+		try{
+			const answer=await fetch(url);
+			if(!answer.ok) throw new Error(answer.status);
+			const all=new Uint8Array(p.size), reader=answer.body.getReader(); let at=0;
+			for(;;){ const {done,value}=await reader.read(); if(done) break; all.set(value,at); at+=value.length; got.set(url,at); show(); }
+			if(at!==p.size) throw new Error('cut short');
+			if(store) await store.put(url,new Response(all)).catch(()=>{});
+			return all.buffer;
+		}catch(e){ if(tries>=4) throw new Error('The download was interrupted. Reload the page to go on where it stopped.'); await rest(1000*(tries+1)); }
+	}
+}
+async function tidy(){
+	if(!store) return;
+	const now=new Set(Object.values(FILES).flat().map(p=>new URL(p.name+'?v='+p.hash,location.href).href));
+	for(const r of await store.keys()) if(!now.has(r.url)) await store.delete(r);
+}
+
+// The engine asks for its two big files; it gets them put together again from the pieces.
+const plainFetch=window.fetch.bind(window);
+window.fetch=function(what,how){
+	const name=String(what&&what.url||what).split('?')[0].split('/').pop(), parts=FILES[name];
+	if(!parts) return plainFetch(what,how);
+	let next=0, reader=null; const ahead=[];
+	const more=()=>{ while(ahead.length<3&&next<parts.length){ const p=piece(parts[next++]); p.catch(()=>{}); ahead.push(p); } };
+	const body=new ReadableStream({async pull(c){
+		try{
+			for(;;){
+				if(!reader){
+					more();
+					if(!ahead.length){
+						if(name.endsWith('.pck')){ await Promise.race([window.warmUp,rest(120000)]); await tidy().catch(()=>{}); offer(); await go; }
+						c.close(); return;
+					}
+					reader=new Response(await ahead.shift()).body.pipeThrough(new DecompressionStream('gzip')).getReader(); more();
+				}
+				const {done,value}=await reader.read();
+				if(done){ reader=null; continue; }
+				c.enqueue(value); return;
+			}
+		}catch(e){ c.error(e); }
+	}});
+	return Promise.resolve(new Response(body,{status:200,headers:{'Content-Type':name.endsWith('.wasm')?'application/wasm':'application/octet-stream'}}));
+};
+
+function offer(){
+	ready=true; $('bar').hidden=true; $('what').textContent='Ready'; $('play').hidden=false; $('play').focus();
+	if(new URLSearchParams(location.search).has('a')) begin();
+}
+async function begin(){
+	$('play').hidden=true; $('what').textContent='Opening the doors. The picture stands still for a few seconds.';
+	try{ await document.documentElement.requestFullscreen(); if(navigator.keyboard&&navigator.keyboard.lock) await navigator.keyboard.lock(['Escape']); }catch(e){}
+	await rest(120); started();
+}
+$('play').addEventListener('click',begin);
+
+(async()=>{
+	if(typeof Engine==='undefined') return fail('The page is incomplete. Please reload it.');
+	const missing=Engine.getMissingFeatures({threads:false});
+	if(missing.length||typeof DecompressionStream==='undefined') return fail('This browser is missing something the game needs. Please try a current Chrome or Edge.');
+	const turn=setInterval(show,250);
+	try{
+		await new Engine(CONFIG).startGame({});
+		clearInterval(turn); requestAnimationFrame(()=>requestAnimationFrame(()=>{ $('cover').remove(); $('canvas').focus(); }));
+	}catch(e){ clearInterval(turn); console.error(e); fail(e&&e.message||String(e)); }
+})();
+
+</script>
+</body>
+</html>
